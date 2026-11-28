@@ -209,10 +209,29 @@ function toBrevets(
 
 export async function getData() {
   console.log("Fetching Ireland brevets...");
-  const html = await fetch(CALENDAR_PAGE)
-    .then(checkOk)
-    .then((res) => res.text());
-  const rows = parseRows(html);
+  // the site intermittently serves a page without the calendar table to
+  // CI runners (seen as flaky failures), so retry before giving up
+  let html = "";
+  let rows: Row[] = [];
+  for (let attempt = 1; attempt <= 4 && rows.length === 0; attempt++) {
+    if (attempt > 1) {
+      await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+    }
+    const res = await fetch(CALENDAR_PAGE, {
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+        Accept: "text/html,application/xhtml+xml",
+      },
+    }).then(checkOk);
+    html = await res.text();
+    rows = parseRows(html);
+    if (rows.length === 0) {
+      console.warn(
+        `Ireland attempt ${attempt}: no rides found (status ${res.status}, ${html.length} bytes, ${JSON.stringify(html.slice(0, 200))})`,
+      );
+    }
+  }
   if (rows.length === 0) {
     throw new Error(`Unable to parse any rides from ${CALENDAR_PAGE}`);
   }
