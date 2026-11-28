@@ -1,7 +1,7 @@
 import { Brevet } from "../types";
 import { dateStringToNum } from "../date";
 import { countByKey, makeCollisionSafeObjectID } from "./id-utils";
-import { checkOk, readJson, ResponseError } from "./fetch-utils";
+import { checkOk, formatError, readJson, ResponseError } from "./fetch-utils";
 
 const country = "Ireland";
 
@@ -96,12 +96,12 @@ function parseRows(html: string): Row[] {
  * slightly different labels per event. They are all available through the WordPress
  * REST API in a few requests.
  */
-function parseDetail(html: string): Detail {
+function paragraphFields(html: string) {
   // some pages put several `Label: value` lines in one paragraph, separated by <br>
   const paragraphs = [...html.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/g)].flatMap(
     (m) => m[1].split(/<br\s*\/?>/i).map(stripTags),
   );
-  const field = (label: RegExp) => {
+  return (label: RegExp) => {
     for (const text of paragraphs) {
       const value = new RegExp(`^(?:${label.source})\\s*:\\s*(.+)$`, "i")
         .exec(text)?.[1]
@@ -110,6 +110,56 @@ function parseDetail(html: string): Detail {
       if (value && !/^\d{1,2}[.:]\d{2}\s*(am|pm)?$/i.test(value)) return value;
     }
   };
+}
+
+const MONTHS = [
+  "january", "february", "march", "april", "may", "june",
+  "july", "august", "september", "october", "november", "december",
+];
+
+/**
+ * "3 July 2027" or "Saturday 3rd July 2027" to "03/07/2027"
+ */
+function parseDate(text: string) {
+  const match = /(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]+)\s+(\d{4})/i.exec(text);
+  const month = match ? MONTHS.indexOf(match[2].toLowerCase()) + 1 : 0;
+  if (!match || !month) return undefined;
+  return [match[1].padStart(2, "0"), String(month).padStart(2, "0"), match[3]].join("/");
+}
+
+/**
+ * The event page has the date, but not every page has the distance and county,
+ * those come from the copy of the calendar in the API (which can be a few days
+ * older), then from the page badges and title.
+ */
+function parseEvent(page: Page, copy: Row | undefined): Row | undefined {
+  const html = page.content.rendered;
+  const field = paragraphFields(html);
+  const date = parseDate(field(/Event date/) || "");
+  if (!date) return undefined;
+  const numbers = (text = "") =>
+    [...new Set((text.match(/\d+/g) || []).map(Number))]
+      .filter((n) => n >= 50)
+      .sort((a, b) => a - b);
+  const badges = /class="[^"]*aij-event-badges[^"]*"[^>]*>([\s\S]*?)<\/p>/.exec(html)?.[1] || "";
+  const distances = [
+    numbers(field(/Distance/)),
+    copy?.distances || [],
+    numbers([...badges.matchAll(/<span>([^<]*km)<\/span>/g)].map((m) => m[1]).join(" ")),
+    numbers(stripTags(page.title.rendered)),
+  ].find((list) => list.length);
+  return {
+    date,
+    name: copy?.name || stripTags(page.title.rendered),
+    url: page.link,
+    distances: distances || [],
+    county: field(/Starting county|Start county/) || copy?.county || "",
+    ascent: 0,
+  };
+}
+
+function parseDetail(html: string): Detail {
+  const field = paragraphFields(html);
   return {
     start: field(
       /Start Location|Start Point|Start\/Finish|Start Venue|Start|Location/,
@@ -120,22 +170,54 @@ function parseDetail(html: string): Detail {
   };
 }
 
-async function fetchDetails(): Promise<Map<string, Detail>> {
-  const details = new Map<string, Detail>();
+type Page = {
+  link: string;
+  title: { rendered: string };
+  content: { rendered: string };
+};
+
+/**
+ * The REST API isn't behind the bot check of the calendar page.
+ */
+async function fetchPages(): Promise<Page[]> {
+  const pages: Page[] = [];
   for (let page = 1, totalPages = 1; page <= totalPages; page++) {
     const response = await fetch(
-      `${PAGES_API}?per_page=100&page=${page}&_fields=link,content`,
+      `${PAGES_API}?per_page=100&page=${page}&_fields=link,title,content`,
     ).then(checkOk);
     totalPages = Number(response.headers.get("x-wp-totalpages")) || 1;
-    const pages: Array<{ link: string; content: { rendered: string } }> =
-      await readJson(response);
-    for (const { link, content } of pages) {
-      if (link.includes("/events-calendar/gazetteer/")) {
-        details.set(link, parseDetail(content.rendered));
-      }
-    }
+    pages.push(...(await readJson<Page[]>(response)));
   }
-  return details;
+  return pages;
+}
+
+/**
+ * The calendar page has the elevation and up-to-date map markers, but sometimes
+ * serves a bot check instead ("One moment, please..."). Rides don't depend on it.
+ */
+async function fetchCalendar() {
+  try {
+    const res = await fetch(CALENDAR_PAGE).then(checkOk);
+    const html = await res.text();
+    const rows = parseRows(html);
+    const locations = parseLocations(html);
+    if (rows.length === 0 || !locations) {
+      throw new ResponseError("content", "No rides in calendar table", res, html);
+    }
+    return { rows, locations };
+  } catch (error) {
+    console.warn(
+      `Ireland: calendar page unavailable, continuing without elevation\n${formatError(error)}`,
+    );
+  }
+}
+
+/**
+ * The calendar lists the rides of the current Audax year, which starts on 1 November.
+ */
+function seasonStart(now: Date) {
+  const year = now.getMonth() >= 10 ? now.getFullYear() : now.getFullYear() - 1;
+  return year * 10000 + 1101;
 }
 
 function absolute(url: string) {
@@ -148,8 +230,10 @@ function toBrevets(
   details: Map<string, Detail>,
 ): Brevet[] {
   // the map only has one marker per event page and date, other editions of the
-  // same event take place at the same start, so fall back to any marker of the page
-  const locationByUrl = new Map(locations.map((l) => [absolute(l.url), l]));
+  // same event take place at the same start, so fall back to any marker of the page.
+  // Marker urls don't have the trailing slash of the page links.
+  const withoutSlash = (url: string) => absolute(url).replace(/\/$/, "");
+  const locationByUrl = new Map(locations.map((l) => [withoutSlash(l.url), l]));
 
   // some rows only say "See event details", reuse the distance of another edition
   const distancesByUrl = new Map(
@@ -161,7 +245,7 @@ function toBrevets(
     const dateNumber = dateStringToNum(`${year}-${month}-${day}`);
     const site = absolute(row.url);
     const detail = details.get(site);
-    const location = locationByUrl.get(site);
+    const location = locationByUrl.get(withoutSlash(site));
     return (
       row.distances.length ? row.distances : distancesByUrl.get(row.url) || [0]
     ).map((distance) => ({
@@ -204,18 +288,46 @@ function toBrevets(
   );
 }
 
+const toNum = (date: string) => {
+  const [day, month, year] = date.split("/");
+  return dateStringToNum(`${year}-${month}-${day}`);
+};
+
 export async function getData() {
   console.log("Fetching Ireland brevets...");
-  const res = await fetch(CALENDAR_PAGE).then(checkOk);
-  const html = await res.text();
-  const rows = parseRows(html);
+  const [pages, calendar] = await Promise.all([fetchPages(), fetchCalendar()]);
+
+  const start = seasonStart(new Date());
+  const events = pages.filter(
+    (p) => p.link.includes("/events-calendar/gazetteer/") && !p.link.includes("permanent"),
+  );
+  const details = new Map(events.map((p) => [p.link, parseDetail(p.content.rendered)]));
+  // the API also has a copy of the calendar page, a few days older
+  const calendarCopy = pages.find((p) => p.link === CALENDAR_PAGE)?.content.rendered || "";
+  const copyRows = new Map(parseRows(calendarCopy).map((r) => [absolute(r.url), r]));
+  const rows = events
+    .map((p) => parseEvent(p, copyRows.get(p.link)))
+    .filter((row): row is Row => row !== undefined && toNum(row.date) >= start);
   if (rows.length === 0) {
-    throw new ResponseError("content", "No rides in calendar table", res, html);
+    throw new Error("No upcoming rides in the event pages");
   }
-  const locations = parseLocations(html);
-  if (!locations) {
-    throw new ResponseError("content", "No map locations", res, html);
+
+  const locations = calendar?.locations || parseLocations(calendarCopy) || [];
+
+  if (calendar) {
+    const key = (r: Row) => `${absolute(r.url)}|${r.date}`;
+    const ascents = new Map(calendar.rows.map((r) => [key(r), r.ascent]));
+    for (const row of rows) row.ascent = ascents.get(key(row)) || 0;
+    const found = new Set(rows.map(key));
+    const missing = calendar.rows.filter((r) => !found.has(key(r)));
+    if (missing.length) {
+      console.warn(
+        `Ireland: ${missing.length} calendar rides not found in the event pages: ${missing
+          .map((r) => `${r.date} ${r.name}`)
+          .join(", ")}`,
+      );
+    }
   }
-  const details = await fetchDetails();
+
   return toBrevets(rows, locations, details);
 }
