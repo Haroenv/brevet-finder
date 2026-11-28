@@ -1,5 +1,5 @@
 import { Brevet } from '../types';
-import { checkOk } from './fetch-utils';
+import { checkOk, readJson } from './fetch-utils';
 import { countByKey, makeCollisionSafeObjectID } from './id-utils';
 
 // https://randonneurs.be/api/docs (OpenAPI: /api/v1/openapi.json)
@@ -42,7 +42,7 @@ async function fetchBrevets(): Promise<Raw[]> {
     headers: { Accept: 'application/json' },
   })
     .then(checkOk)
-    .then((res) => res.json());
+    .then(readJson);
 
   // The API returns at most 1000 rides per answer.
   if (rides.length >= 1000) {

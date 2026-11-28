@@ -1,6 +1,6 @@
 import { Brevet } from '../types';
 import { cleanCountry, cleanRegion } from './clean-utils';
-import { checkOk } from './fetch-utils';
+import { checkOk, readJson } from './fetch-utils';
 import { countByKey, makeCollisionSafeObjectID } from './id-utils';
 
 type Raw = {
@@ -49,7 +49,7 @@ async function fetchBrevets(data: {
     }
   )
     .then(checkOk)
-    .then((res) => res.json());
+    .then(readJson);
 
   if (!Array.isArray(brevets)) throw new Error('Invalid response');
 

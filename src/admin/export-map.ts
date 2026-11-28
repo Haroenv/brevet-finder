@@ -1,7 +1,7 @@
 import { numToDate } from '../date';
 import { Brevet } from '../types';
 import { cleanCountry, cleanRegion } from './clean-utils';
-import { checkOk } from './fetch-utils';
+import { checkOk, readJson } from './fetch-utils';
 
 const { SUPABASE = '' } = process.env;
 if (!SUPABASE) {
@@ -48,7 +48,7 @@ async function fetchClubs(): Promise<Map<string, RawClub>> {
     }
   )
     .then(checkOk)
-    .then((res) => res.json() as Promise<RawClub[]>);
+    .then((res) => readJson<RawClub[]>(res));
 
   return new Map(clubs.map((c) => [c.code_acp, c]));
 }
@@ -73,7 +73,7 @@ async function fetchBrevets(): Promise<Raw[]> {
       }
     )
       .then(checkOk)
-      .then((res) => res.json());
+      .then(readJson);
 
     if (!Array.isArray(brevets)) throw new Error('Invalid response');
 

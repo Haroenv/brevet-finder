@@ -1,6 +1,6 @@
 import { dateToNum } from '../date';
 import { Brevet } from '../types';
-import { checkOk } from './fetch-utils';
+import { checkOk, readJson } from './fetch-utils';
 
 type Raw = {
   contact: { email: string; name: string };
@@ -31,7 +31,7 @@ async function fetchBrevets(): Promise<Raw[]> {
 
   const events: Raw[] = await fetch(url)
     .then(checkOk)
-    .then((res) => res.json());
+    .then(readJson);
 
   return events;
 }

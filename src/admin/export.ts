@@ -14,6 +14,7 @@ import { getDisplayTitle } from '../display-title';
 import { buildClubRegistry, enrichBrevets } from './enrich-clubs';
 import { eventKey, mergeRecords } from './merge';
 import { stableHash } from './id-utils';
+import { formatError } from './fetch-utils';
 
 const {
   ALGOLIA_APP = '',
@@ -48,7 +49,7 @@ async function fetchAllData() {
       try {
         return await pkg.getData();
       } catch (error) {
-        console.error(`Error fetching data from ${name}:`, error);
+        console.error(`Error fetching data from ${name}: ${formatError(error)}`);
         errors.push({ source: name, error });
         return [];
       }
@@ -339,7 +340,7 @@ if (errors.length > 0) {
     '### ❌ Export failed',
     '',
     `The export step failed while fetching ${errors.length} source(s):`,
-    ...errors.map(({ source, error }) => `- ${source}: ${error instanceof Error ? error.message : String(error)}`),
+    ...errors.map(({ source, error }) => `- ${source}:\n\n\`\`\`\n${formatError(error)}\n\`\`\`\n`),
     '',
   ];
 
@@ -349,7 +350,7 @@ if (errors.length > 0) {
 
   console.error('\n❌ Errors occurred during data export:');
   errors.forEach(({ source, error }) => {
-    console.error(`  - ${source}: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`  - ${source}: ${formatError(error)}`);
   });
   process.exit(1);
 }

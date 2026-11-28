@@ -1,7 +1,7 @@
 import { Brevet } from "../types";
 import { dateStringToNum } from "../date";
 import { countByKey, makeCollisionSafeObjectID } from "./id-utils";
-import { checkOk } from "./fetch-utils";
+import { checkOk, readJson, ResponseError } from "./fetch-utils";
 
 const country = "Ireland";
 
@@ -58,13 +58,10 @@ function stripTags(html: string) {
 /**
  * The calendar page embeds the map markers as `var locations=[{...}];`
  */
-function parseLocations(html: string): Location[] {
+function parseLocations(html: string): Location[] | undefined {
   // it's part of a larger `var a=[...],b=...` declaration, so don't rely on a `;`
   const match = /var locations=(\[[\s\S]*?\}\])(?=[,;])/.exec(html);
-  if (!match) {
-    throw new Error(`Unable to find the map locations on ${CALENDAR_PAGE}`);
-  }
-  return JSON.parse(match[1]);
+  return match ? JSON.parse(match[1]) : undefined;
 }
 
 /**
@@ -131,7 +128,7 @@ async function fetchDetails(): Promise<Map<string, Detail>> {
     ).then(checkOk);
     totalPages = Number(response.headers.get("x-wp-totalpages")) || 1;
     const pages: Array<{ link: string; content: { rendered: string } }> =
-      await response.json();
+      await readJson(response);
     for (const { link, content } of pages) {
       if (link.includes("/events-calendar/gazetteer/")) {
         details.set(link, parseDetail(content.rendered));
@@ -209,33 +206,16 @@ function toBrevets(
 
 export async function getData() {
   console.log("Fetching Ireland brevets...");
-  // the site intermittently serves a page without the calendar table to
-  // CI runners (seen as flaky failures), so retry before giving up
-  let html = "";
-  let rows: Row[] = [];
-  for (let attempt = 1; attempt <= 4 && rows.length === 0; attempt++) {
-    if (attempt > 1) {
-      await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
-    }
-    const res = await fetch(CALENDAR_PAGE, {
-      headers: {
-        // "User-Agent":
-        //   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
-        Accept: "text/html,application/xhtml+xml",
-      },
-    }).then(checkOk);
-    html = await res.text();
-    rows = parseRows(html);
-    if (rows.length === 0) {
-      console.warn(
-        `Ireland attempt ${attempt}: no rides found (status ${res.status}, ${html.length} bytes, ${JSON.stringify(html.slice(0, 200))})`,
-      );
-    }
-  }
+  const res = await fetch(CALENDAR_PAGE).then(checkOk);
+  const html = await res.text();
+  const rows = parseRows(html);
   if (rows.length === 0) {
-    throw new Error(`Unable to parse any rides from ${CALENDAR_PAGE}`);
+    throw new ResponseError("content", "No rides in calendar table", res, html);
   }
   const locations = parseLocations(html);
+  if (!locations) {
+    throw new ResponseError("content", "No map locations", res, html);
+  }
   const details = await fetchDetails();
   return toBrevets(rows, locations, details);
 }

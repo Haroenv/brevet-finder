@@ -2,6 +2,7 @@ import { Brevet } from '../types';
 import { dateToNum } from '../date';
 import { countByKey, makeCollisionSafeObjectID } from './id-utils';
 import { fetchXlsx } from './xlsx';
+import { checkOk } from './fetch-utils';
 import * as cheerio from 'cheerio';
 
 type Raw = {
@@ -61,12 +62,9 @@ async function fetchViaXlsx(): Promise<Raw[]> {
 async function fetchViaHtml(): Promise<Raw[]> {
   const html = await fetch(MANIFESTAZIONI_URL, {
     headers: { 'User-Agent': 'Mozilla/5.0 brm-search' },
-  }).then((response) => {
-    if (!response.ok) {
-      throw new Error(`Failed to fetch ${MANIFESTAZIONI_URL.toString()}: ${response.status}`);
-    }
-    return response.text();
-  });
+  })
+    .then(checkOk)
+    .then((response) => response.text());
 
   const $ = cheerio.load(html);
   const records: Raw[] = [];
