@@ -101,6 +101,7 @@ const STRATEGIES: Record<keyof Brevet, Strategy> = {
 
   ascent: { type: 'maxNumber' },
   map: { type: 'unionArray' },
+  previousObjectIDs: { type: 'unionArray' },
   _geoloc: { type: 'firstGeoloc' },
 };
 
@@ -298,7 +299,7 @@ function clubsCompatible(a: string, b: string): boolean {
  * name, mail or site. Conflicting club names always veto, so an umbrella
  * site or mail shared by different clubs can't link them.
  */
-function sameOrganiser(a: Brevet, b: Brevet): boolean {
+export function sameOrganiser(a: Brevet, b: Brevet): boolean {
   if (tokenize(a.club || '').size && tokenize(b.club || '').size) {
     return clubsCompatible(a.club, b.club);
   }

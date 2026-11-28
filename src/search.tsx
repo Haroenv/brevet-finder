@@ -23,6 +23,7 @@ import type {
   Hit,
 } from 'instantsearch.js';
 import type { Brevet } from './types';
+import type { SearchClient } from 'algoliasearch/lite';
 import './map';
 import { createContext, useContext, useState, useEffect } from 'react';
 import { useView, ViewIndexUiState } from './connect-view';
@@ -110,7 +111,7 @@ const routing: InstantSearchOptions<UiState, IndexUiState>['routing'] = {
 export function SearchApp({
   searchClient,
   insights,
-}: Pick<InstantSearchOptions, 'searchClient' | 'insights'>) {
+}: { searchClient: SearchClient } & Pick<InstantSearchOptions, 'insights'>) {
   const size = useMediaQuery('(max-width: 800px)') ? 'small' : 'large';
   const theme = useMediaQuery('(prefers-color-scheme: dark)')
     ? 'dark'
@@ -118,7 +119,7 @@ export function SearchApp({
 
   return (
     <MediaContext.Provider value={{ size, theme }}>
-      <PlanProvider>
+      <PlanProvider searchClient={searchClient}>
         <InstantSearch
           searchClient={searchClient}
           indexName="brevets"
