@@ -1,5 +1,5 @@
 import { Brevet } from '../types';
-import { checkOk } from './fetch-utils';
+import { checkOk, readJson } from './fetch-utils';
 import { countByKey, makeCollisionSafeObjectID } from './id-utils';
 
 type CalendarRaw = {
@@ -49,7 +49,7 @@ async function fetchBrevets() {
     }
   )
     .then(checkOk)
-    .then((res) => res.json());
+    .then(readJson);
 
   if (!isCalendarResponse(firstPage)) {
     throw new Error('Invalid SearchCalendar response from audax.uk website');
@@ -72,7 +72,7 @@ async function fetchBrevets() {
       }
     )
       .then(checkOk)
-      .then((res) => res.json());
+      .then(readJson);
 
     if (!isCalendarResponse(data)) {
       throw new Error(`Invalid SearchCalendar response for page ${page}`);

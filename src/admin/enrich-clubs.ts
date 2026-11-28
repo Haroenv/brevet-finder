@@ -23,7 +23,7 @@ const STOPWORDS = new Set([
   'and', 'y', 'e', 'a',
 ]);
 
-function tokenize(value: string): Set<string> {
+export function tokenize(value: string): Set<string> {
   let lower = value.toLowerCase();
   for (const [from, to] of Object.entries(NORDIC_MAP)) {
     lower = lower.split(from.toLowerCase()).join(to);

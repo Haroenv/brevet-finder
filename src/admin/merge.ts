@@ -1,5 +1,6 @@
 import type { Brevet } from '../types';
 import { distanceBucket, normalize, normalizeCountry } from './normalize';
+import { tokenize } from './enrich-clubs';
 
 /**
  * Strict match key: same calendar date, same distance bucket, same country, same city.
@@ -275,5 +276,83 @@ export function mergeRecords(records: Brevet[]): MergeReport {
     }
   }
 
-  return { records: out, clusters: merged, ambiguous };
+  return attachCityless({ records: out, clusters: merged, ambiguous });
+}
+
+/**
+ * Club names from different sources are often a short and a long form of the
+ * same name ("BLU DI MARE" vs "BLU DI MARE CIRCOLO PARASIO ASD"). Compatible
+ * when the distinctive words of one are all part of the other.
+ */
+function clubsCompatible(a: string, b: string): boolean {
+  const ta = tokenize(a);
+  const tb = tokenize(b);
+  if (ta.size === 0 || tb.size === 0) return false;
+  const [small, large] = ta.size <= tb.size ? [ta, tb] : [tb, ta];
+  return [...small].every((t) => large.has(t));
+}
+
+/**
+ * Does a record without a city describe the same event as one with a city on
+ * the same date, distance and country? Requires a shared organiser: club
+ * name, mail or site. Conflicting club names always veto, so an umbrella
+ * site or mail shared by different clubs can't link them.
+ */
+function sameOrganiser(a: Brevet, b: Brevet): boolean {
+  if (tokenize(a.club || '').size && tokenize(b.club || '').size) {
+    return clubsCompatible(a.club, b.club);
+  }
+  const same = (x?: string, y?: string) => !!normalize(x) && normalize(x) === normalize(y);
+  return same(a.mail, b.mail) || same(a.site, b.site);
+}
+
+/**
+ * Some sources list rides without a start city, so they never share an
+ * `eventKey` with the same ride from a source that has it. Merge a cityless
+ * record into a record with a city only if it's unambiguous both ways: exactly
+ * one same-day candidate has the same organiser, and every cityless record
+ * claiming that candidate has the same organiser as the others. Several rides on the same day in different cities
+ * are common, so without a shared organiser records are kept apart.
+ */
+function attachCityless(report: MergeReport): MergeReport {
+  const withCity = Map.groupBy(
+    report.records.filter((r) => normalize(r.city)),
+    relaxedEventKey,
+  );
+
+  const claims = new Map<Brevet, Brevet[]>();
+  for (const record of report.records) {
+    if (normalize(record.city)) continue;
+    const candidates = (withCity.get(relaxedEventKey(record)) || []).filter((c) =>
+      sameOrganiser(record, c),
+    );
+    if (candidates.length !== 1) continue;
+    claims.set(candidates[0], [...(claims.get(candidates[0]) || []), record]);
+  }
+
+  const replaced = new Map<Brevet, Brevet>();
+  const absorbed = new Set<Brevet>();
+  for (const [candidate, cityless] of claims) {
+    // several claims are fine when they're copies of each other (a source
+    // listing the same ride twice), not when they're different organisers
+    if (!cityless.every((r) => cityless.every((o) => sameOrganiser(r, o)))) continue;
+    const group = [candidate, ...cityless];
+    const winner = pickWinner(group);
+    const mergedRecord = mergeCluster(group);
+    replaced.set(candidate, mergedRecord);
+    for (const r of cityless) absorbed.add(r);
+    report.clusters.push({
+      key: relaxedEventKey(candidate),
+      winner: mergedRecord,
+      losers: group.filter((r) => r !== winner),
+      reason: 'cityless, same organiser',
+    });
+  }
+
+  return {
+    ...report,
+    records: report.records
+      .filter((r) => !absorbed.has(r))
+      .map((r) => replaced.get(r) || r),
+  };
 }

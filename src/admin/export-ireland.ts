@@ -1,7 +1,7 @@
 import { Brevet } from "../types";
 import { dateStringToNum } from "../date";
 import { countByKey, makeCollisionSafeObjectID } from "./id-utils";
-import { checkOk } from "./fetch-utils";
+import { checkOk, readJson, ResponseError } from "./fetch-utils";
 
 const country = "Ireland";
 
@@ -58,13 +58,10 @@ function stripTags(html: string) {
 /**
  * The calendar page embeds the map markers as `var locations=[{...}];`
  */
-function parseLocations(html: string): Location[] {
+function parseLocations(html: string): Location[] | undefined {
   // it's part of a larger `var a=[...],b=...` declaration, so don't rely on a `;`
   const match = /var locations=(\[[\s\S]*?\}\])(?=[,;])/.exec(html);
-  if (!match) {
-    throw new Error(`Unable to find the map locations on ${CALENDAR_PAGE}`);
-  }
-  return JSON.parse(match[1]);
+  return match ? JSON.parse(match[1]) : undefined;
 }
 
 /**
@@ -131,7 +128,7 @@ async function fetchDetails(): Promise<Map<string, Detail>> {
     ).then(checkOk);
     totalPages = Number(response.headers.get("x-wp-totalpages")) || 1;
     const pages: Array<{ link: string; content: { rendered: string } }> =
-      await response.json();
+      await readJson(response);
     for (const { link, content } of pages) {
       if (link.includes("/events-calendar/gazetteer/")) {
         details.set(link, parseDetail(content.rendered));
@@ -209,14 +206,16 @@ function toBrevets(
 
 export async function getData() {
   console.log("Fetching Ireland brevets...");
-  const html = await fetch(CALENDAR_PAGE)
-    .then(checkOk)
-    .then((res) => res.text());
+  const res = await fetch(CALENDAR_PAGE).then(checkOk);
+  const html = await res.text();
   const rows = parseRows(html);
   if (rows.length === 0) {
-    throw new Error(`Unable to parse any rides from ${CALENDAR_PAGE}`);
+    throw new ResponseError("content", "No rides in calendar table", res, html);
   }
   const locations = parseLocations(html);
+  if (!locations) {
+    throw new ResponseError("content", "No map locations", res, html);
+  }
   const details = await fetchDetails();
   return toBrevets(rows, locations, details);
 }

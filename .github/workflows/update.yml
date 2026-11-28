@@ -28,6 +28,13 @@ jobs:
           SUPABASE: ${{ secrets.SUPABASE }}
           ALGOLIA_APP: ${{ secrets.ALGOLIA_APP }}
           ALGOLIA_WRITE: ${{ secrets.ALGOLIA_WRITE }}
+      - name: Upload failed responses
+        if: steps.export.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-responses
+          path: debug-responses/
+          if-no-files-found: ignore
       - name: Import content
         if: steps.export.outcome == 'success'
         run: bun run import

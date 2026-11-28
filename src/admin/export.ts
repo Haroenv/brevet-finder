@@ -14,6 +14,8 @@ import { getDisplayTitle } from '../display-title';
 import { buildClubRegistry, enrichBrevets } from './enrich-clubs';
 import { eventKey, mergeRecords } from './merge';
 import { stableHash } from './id-utils';
+import { formatError } from './fetch-utils';
+import { cleanCountry } from './clean-utils';
 
 const {
   ALGOLIA_APP = '',
@@ -46,9 +48,13 @@ async function fetchAllData() {
   const results = await Promise.all(
     sources.map(async ({ name, pkg }) => {
       try {
-        return await pkg.getData();
+        const data = await pkg.getData();
+        if (data.length === 0) {
+          throw new Error('Returned no brevets');
+        }
+        return data.map((b) => ({ ...b, country: cleanCountry(b.country) }));
       } catch (error) {
-        console.error(`Error fetching data from ${name}:`, error);
+        console.error(`Error fetching data from ${name}: ${formatError(error)}`);
         errors.push({ source: name, error });
         return [];
       }
@@ -339,17 +345,17 @@ if (errors.length > 0) {
     '### ❌ Export failed',
     '',
     `The export step failed while fetching ${errors.length} source(s):`,
-    ...errors.map(({ source, error }) => `- ${source}: ${error instanceof Error ? error.message : String(error)}`),
+    ...errors.map(({ source, error }) => `- ${source}:\n\n\`\`\`\n${formatError(error)}\n\`\`\`\n`),
     '',
   ];
 
   if (GITHUB_STEP_SUMMARY) {
-    Bun.write(GITHUB_STEP_SUMMARY, `${summaryLines.join('\n')}\n`);
+    await Bun.write(GITHUB_STEP_SUMMARY, `${summaryLines.join('\n')}\n`);
   }
 
   console.error('\n❌ Errors occurred during data export:');
   errors.forEach(({ source, error }) => {
-    console.error(`  - ${source}: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`  - ${source}: ${formatError(error)}`);
   });
   process.exit(1);
 }

@@ -64,16 +64,24 @@ const australiaStateMap: Record<string, string> = {
   WA: 'Western Australia',
 };
 
+// keys are lowercase, sources use different casing/languages for the same country
 const countryMap: Record<string, string> = {
-  Allemagne: 'Germany',
-  Suisse: 'Switzerland',
-  RUSSIE: 'Russia',
-  Brasil: 'Brazil',
-  Brésil: 'Brazil',
+  allemagne: 'Germany',
+  suisse: 'Switzerland',
+  russie: 'Russia',
+  brasil: 'Brazil',
+  'brésil': 'Brazil',
+  spain: 'Spain',
+  'united kingdom': 'UK',
+  'united states': 'USA',
+  'united arab emirats': 'UAE',
+  'united arab emirates': 'UAE',
+  korea: 'South Korea',
+  'bosnia and hercegovina': 'Bosnia and Herzegovina',
 };
 
 export function cleanCountry(country: string): string {
-  return countryMap[country] || country;
+  return countryMap[country.trim().toLowerCase()] || country;
 }
 
 export function cleanRegion(country: string, state: string) {
