@@ -148,8 +148,10 @@ function toBrevets(
   details: Map<string, Detail>,
 ): Brevet[] {
   // the map only has one marker per event page and date, other editions of the
-  // same event take place at the same start, so fall back to any marker of the page
-  const locationByUrl = new Map(locations.map((l) => [absolute(l.url), l]));
+  // same event take place at the same start, so fall back to any marker of the page.
+  // Marker urls don't have the trailing slash of the page links.
+  const withoutSlash = (url: string) => absolute(url).replace(/\/$/, "");
+  const locationByUrl = new Map(locations.map((l) => [withoutSlash(l.url), l]));
 
   // some rows only say "See event details", reuse the distance of another edition
   const distancesByUrl = new Map(
@@ -161,7 +163,7 @@ function toBrevets(
     const dateNumber = dateStringToNum(`${year}-${month}-${day}`);
     const site = absolute(row.url);
     const detail = details.get(site);
-    const location = locationByUrl.get(site);
+    const location = locationByUrl.get(withoutSlash(site));
     return (
       row.distances.length ? row.distances : distancesByUrl.get(row.url) || [0]
     ).map((distance) => ({
