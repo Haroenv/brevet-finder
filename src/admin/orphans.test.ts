@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Brevet } from '../types';
-import { classifyOrphans } from './orphans';
+import { relaxedEventKey } from './merge';
+import { findReplacement } from './orphans';
 
 function brevet(fields: Partial<Brevet> & { objectID: string }): Brevet {
   return {
@@ -15,48 +16,45 @@ function brevet(fields: Partial<Brevet> & { objectID: string }): Brevet {
   } as Brevet;
 }
 
-const classify = (orphan: Brevet, exported: Brevet[]) => {
-  const [result] = classifyOrphans([orphan], exported);
-  return { reason: result.reason, replacement: result.replacement?.objectID };
-};
+const replacement = (orphan: Brevet, exported: Brevet[]) =>
+  findReplacement(orphan, Map.groupBy(exported, relaxedEventKey))?.objectID;
 
-describe('classifyOrphans', () => {
-  test('same date, distance, country and city: deleted, replaced by the new ID', () => {
+describe('findReplacement', () => {
+  test('same city', () => {
     expect(
-      classify(brevet({ objectID: 'old', city: 'Kawasaki' }), [
+      replacement(brevet({ objectID: 'old', city: 'Kawasaki' }), [
         brevet({ objectID: 'new', city: 'Kawasaki' }),
         brevet({ objectID: 'other', city: 'Tokyo' }),
       ]),
-    ).toEqual({ reason: 'same-event', replacement: 'new' });
+    ).toBe('new');
   });
 
-  test('same event exported twice: kept, unclear which one replaces it', () => {
+  test('same city exported twice', () => {
     expect(
-      classify(brevet({ objectID: 'old', city: 'Kawasaki' }), [
+      replacement(brevet({ objectID: 'old', city: 'Kawasaki' }), [
         brevet({ objectID: 'a', city: 'Kawasaki' }),
         brevet({ objectID: 'b', city: 'Kawasaki' }),
-      ]).reason,
-    ).toBe('ambiguous');
+      ]),
+    ).toBeUndefined();
   });
 
-  test('no city and no shared organiser: kept, even if there is one ride that day', () => {
+  test('no city, other organiser', () => {
     expect(
-      classify(brevet({ objectID: 'old', club: 'A' }), [brevet({ objectID: 'new', club: 'B' })])
-        .reason,
-    ).toBe('unmatched');
+      replacement(brevet({ objectID: 'old', club: 'A' }), [brevet({ objectID: 'new', club: 'B' })]),
+    ).toBeUndefined();
   });
 
-  test('no city, same organiser: deleted', () => {
+  test('no city, same organiser', () => {
     expect(
-      classify(brevet({ objectID: 'old', club: 'Singapore Randonneurs' }), [
+      replacement(brevet({ objectID: 'old', club: 'Singapore Randonneurs' }), [
         brevet({ objectID: 'new', club: 'Singapore Randonneurs' }),
       ]),
-    ).toEqual({ reason: 'same-event', replacement: 'new' });
+    ).toBe('new');
   });
 
-  test('renamed start, same organiser and ride name: deleted', () => {
+  test('renamed start, same organiser and name', () => {
     expect(
-      classify(
+      replacement(
         brevet({ objectID: 'old', city: 'TBC', name: 'Temporary Fever Hospital 200', club: 'Audax Ireland' }),
         [
           brevet({
@@ -67,19 +65,19 @@ describe('classifyOrphans', () => {
           }),
         ],
       ),
-    ).toEqual({ reason: 'same-organiser', replacement: 'new' });
+    ).toBe('new');
   });
 
-  test('umbrella organiser with a ride in another city: kept', () => {
+  test('same umbrella organiser, other city', () => {
     expect(
-      classify(
+      replacement(
         brevet({ objectID: 'old', country: 'USA', city: 'San Diego', name: 'Ursa Minor', club: 'RUSA' }),
         [brevet({ objectID: 'new', country: 'USA', city: 'Seattle', club: 'RUSA' })],
-      ).reason,
-    ).toBe('unmatched');
+      ),
+    ).toBeUndefined();
   });
 
-  test('nothing on that day: kept', () => {
-    expect(classify(brevet({ objectID: 'old', city: 'Reno' }), []).reason).toBe('unmatched');
+  test('nothing on that day', () => {
+    expect(replacement(brevet({ objectID: 'old', city: 'Reno' }), [])).toBeUndefined();
   });
 });

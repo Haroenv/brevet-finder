@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: 'Only report which index records would be deleted'
+        description: 'Do not write to the index, only report duplicates'
         type: boolean
         default: false
 
@@ -47,14 +47,12 @@ jobs:
           ALGOLIA_APP: ${{ secrets.ALGOLIA_APP }}
           ALGOLIA_WRITE: ${{ secrets.ALGOLIA_WRITE }}
           DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
-      - name: Upload deletion report
-        if: steps.export.outcome == 'success'
+      - name: Upload deleted duplicates
+        if: always() && steps.export.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: orphans
-          path: |
-            orphans.json
-            deleted.json
+          name: deleted
+          path: deleted.json
           if-no-files-found: ignore
       - name: Fail if export had errors
         if: steps.export.outcome == 'failure'

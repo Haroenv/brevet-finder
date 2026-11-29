@@ -135,10 +135,6 @@ function escapeAlgoliaFilterValue(value: string) {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
-/**
- * Filter for a record by objectID, or by an objectID of a deleted duplicate
- * it replaced (see `previousObjectIDs` in import.ts).
- */
 export function buildObjectIDOrPreviousFilter(objectID: string) {
   const value = escapeAlgoliaFilterValue(objectID);
   return `objectID:"${value}" OR previousObjectIDs:"${value}"`;
@@ -146,51 +142,34 @@ export function buildObjectIDOrPreviousFilter(objectID: string) {
 
 type Redirect = { objectID: string; previousObjectIDs?: string[] };
 
-/**
- * Move plans saved on the objectID of a deleted duplicate to the record that
- * replaced it. If both have a plan, keep the strongest status.
- */
-export function migratePlans(plans: PlansByObjectID, records: Redirect[]): PlansByObjectID {
-  const redirects = new Map<string, string>();
+export function migratePlans(plans: PlansByObjectID, records: Redirect[]) {
+  const next = { ...plans };
   for (const { objectID, previousObjectIDs = [] } of records) {
-    for (const previous of previousObjectIDs) redirects.set(previous, objectID);
-  }
-
-  let next = plans;
-  for (const [objectID, status] of Object.entries(plans)) {
-    const target = redirects.get(objectID);
-    if (!target || target === objectID) continue;
-    const { [objectID]: _, ...rest } = next;
-    next = {
-      ...rest,
-      [target]: rest[target] === 'committed' ? 'committed' : status === 'committed' ? status : rest[target] || status,
-    };
+    for (const previous of previousObjectIDs) {
+      const status = next[previous];
+      if (!status) continue;
+      delete next[previous];
+      if (next[objectID] !== 'committed') next[objectID] = status;
+    }
   }
   return next;
 }
 
-const REDIRECT_BATCH_SIZE = 50;
-
 async function fetchRedirects(searchClient: SearchClient, objectIDs: string[]) {
-  const batches: string[][] = [];
-  for (let i = 0; i < objectIDs.length; i += REDIRECT_BATCH_SIZE) {
-    batches.push(objectIDs.slice(i, i + REDIRECT_BATCH_SIZE));
-  }
-  const { results } = await searchClient.search<Redirect>(
-    batches.map((batch) => ({
+  const { results } = await searchClient.search<Redirect>([
+    {
       indexName: 'brevets',
       params: {
-        filters: batch
+        filters: objectIDs
+          .slice(0, MAX_FILTER_IDS)
           .map((id) => `previousObjectIDs:"${escapeAlgoliaFilterValue(id)}"`)
           .join(' OR '),
-        hitsPerPage: REDIRECT_BATCH_SIZE,
-        attributesToRetrieve: ['objectID', 'previousObjectIDs'],
-        attributesToHighlight: [],
-        analytics: false,
+        hitsPerPage: MAX_FILTER_IDS,
+        attributesToRetrieve: ['previousObjectIDs'],
       },
-    })),
-  );
-  return results.flatMap((result) => ('hits' in result ? result.hits : []));
+    },
+  ]);
+  return 'hits' in results[0] ? results[0].hits : [];
 }
 
 export function PlanProvider({
@@ -204,15 +183,12 @@ export function PlanProvider({
   const [lastRemoved, setLastRemoved] = useState<UndoState>(null);
 
   useEffect(() => {
-    const objectIDs = Object.keys(plans);
+    const objectIDs = Object.keys(readPlansFromStorage());
     if (objectIDs.length === 0) return;
-    fetchRedirects(searchClient, objectIDs)
-      .then((records) => setPlans((current) => migratePlans(current, records)))
-      .catch(() => {
-        // plans keep their old objectID, retried on the next visit
-      });
-    // only once, with the plans read from storage
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    fetchRedirects(searchClient, objectIDs).then(
+      (records) => setPlans((current) => migratePlans(current, records)),
+      () => {},
+    );
   }, [searchClient]);
 
   useEffect(() => {
