@@ -1,21 +1,22 @@
 import { Configure, InstantSearch, useHits } from 'react-instantsearch';
 import type { InstantSearchOptions } from 'instantsearch.js';
+import type { SearchClient } from 'algoliasearch/lite';
 import type { Brevet } from './types';
 import './map';
 import { useEffect } from 'react';
 import { Footer, Logo } from './shared';
 import { GeoSearch } from './geosearch';
 import { HitCard } from './hitcard';
-import { PlanProvider } from './plans';
+import { buildObjectIDOrPreviousFilter, PlanProvider } from './plans';
 
 const objectID = new URLSearchParams(location.search).get('objectID');
 
 export function DetailsApp({
   searchClient,
   insights,
-}: Pick<InstantSearchOptions, 'searchClient' | 'insights'>) {
+}: { searchClient: SearchClient } & Pick<InstantSearchOptions, 'insights'>) {
   return (
-    <PlanProvider>
+    <PlanProvider searchClient={searchClient}>
       <InstantSearch
         searchClient={searchClient}
         indexName="brevets"
@@ -27,7 +28,10 @@ export function DetailsApp({
       >
         <WindowTitle />
         <div style={{ maxWidth: '60ch', margin: '0 auto' }}>
-          <Configure hitsPerPage={1} filters={`objectID:"${objectID}"`} />
+          <Configure
+            hitsPerPage={1}
+            filters={buildObjectIDOrPreviousFilter(objectID || '')}
+          />
           <Logo resets={false} />
           <p>
             Check out this brevet! To find other brevets, go to{' '}

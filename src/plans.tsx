@@ -6,6 +6,7 @@ import {
   useMemo,
   useState,
 } from 'react';
+import type { SearchClient } from 'algoliasearch/lite';
 
 export type PlanStatus = 'interested' | 'committed';
 export type PlanFilter = 'all' | PlanStatus;
@@ -134,9 +135,61 @@ function escapeAlgoliaFilterValue(value: string) {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
-export function PlanProvider({ children }: { children: React.ReactNode }) {
+export function buildObjectIDOrPreviousFilter(objectID: string) {
+  const value = escapeAlgoliaFilterValue(objectID);
+  return `objectID:"${value}" OR previousObjectIDs:"${value}"`;
+}
+
+type Redirect = { objectID: string; previousObjectIDs?: string[] };
+
+export function migratePlans(plans: PlansByObjectID, records: Redirect[]) {
+  const next = { ...plans };
+  for (const { objectID, previousObjectIDs = [] } of records) {
+    for (const previous of previousObjectIDs) {
+      const status = next[previous];
+      if (!status) continue;
+      delete next[previous];
+      if (next[objectID] !== 'committed') next[objectID] = status;
+    }
+  }
+  return next;
+}
+
+async function fetchRedirects(searchClient: SearchClient, objectIDs: string[]) {
+  const { results } = await searchClient.search<Redirect>([
+    {
+      indexName: 'brevets',
+      params: {
+        filters: objectIDs
+          .slice(0, MAX_FILTER_IDS)
+          .map((id) => `previousObjectIDs:"${escapeAlgoliaFilterValue(id)}"`)
+          .join(' OR '),
+        hitsPerPage: MAX_FILTER_IDS,
+        attributesToRetrieve: ['previousObjectIDs'],
+      },
+    },
+  ]);
+  return 'hits' in results[0] ? results[0].hits : [];
+}
+
+export function PlanProvider({
+  children,
+  searchClient,
+}: {
+  children: React.ReactNode;
+  searchClient: SearchClient;
+}) {
   const [plans, setPlans] = useState<PlansByObjectID>(readPlansFromStorage);
   const [lastRemoved, setLastRemoved] = useState<UndoState>(null);
+
+  useEffect(() => {
+    const objectIDs = Object.keys(readPlansFromStorage());
+    if (objectIDs.length === 0) return;
+    fetchRedirects(searchClient, objectIDs).then(
+      (records) => setPlans((current) => migratePlans(current, records)),
+      () => {},
+    );
+  }, [searchClient]);
 
   useEffect(() => {
     writePlansToStorage(plans);

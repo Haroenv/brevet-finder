@@ -17,5 +17,6 @@ export type Brevet = {
   ascent?: number;
   time?: number;
   status?: string;
+  previousObjectIDs?: string[];
   meta: any;
 };

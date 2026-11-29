@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '0 12 * * *'
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Do not write to the index, only report duplicates'
+        type: boolean
+        default: false
 
 concurrency:
   group: 'update'
@@ -41,6 +46,14 @@ jobs:
         env:
           ALGOLIA_APP: ${{ secrets.ALGOLIA_APP }}
           ALGOLIA_WRITE: ${{ secrets.ALGOLIA_WRITE }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+      - name: Upload deleted duplicates
+        if: always() && steps.export.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: deleted
+          path: deleted.json
+          if-no-files-found: ignore
       - name: Fail if export had errors
         if: steps.export.outcome == 'failure'
         run: exit 1
