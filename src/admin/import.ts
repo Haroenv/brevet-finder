@@ -1,8 +1,7 @@
 import algoliasearch from 'algoliasearch';
 import type { Brevet } from '../types';
 import { dateToNum } from '../date';
-import { relaxedEventKey } from './merge';
-import { findReplacement } from './orphans';
+import { findReplacement, indexExport } from './orphans';
 
 const {
   ALGOLIA_APP = '',
@@ -23,22 +22,22 @@ const data = (await Bun.file('brevets.json').json()) as Brevet[];
 const client = algoliasearch(ALGOLIA_APP, ALGOLIA_WRITE);
 const index = client.initIndex(ALGOLIA_INDEX);
 
-if (!DRY_RUN) {
-  await index.partialUpdateObjects(data, { createIfNotExists: true }).wait();
-}
-
 // Upcoming records the export no longer produces whose objectID changed.
 // Others are kept, since sources don't say whether a ride was cancelled.
+const today = dateToNum(new Date());
 const exportedIDs = new Set(data.map((b) => b.objectID));
-const exportedByDay = Map.groupBy(data, relaxedEventKey);
+const exportIndex = indexExport(data);
+const indexedPreviousIDs = new Map<string, string[]>();
 const duplicates: { orphan: Brevet; replacement: Brevet }[] = [];
 await index.browseObjects<Brevet>({
-  numericFilters: [`dateNumber>=${dateToNum(new Date())}`],
   batch: (objects) => {
-    for (const orphan of objects) {
-      if (exportedIDs.has(orphan.objectID)) continue;
-      const replacement = findReplacement(orphan, exportedByDay);
-      if (replacement) duplicates.push({ orphan, replacement });
+    for (const object of objects) {
+      if (object.previousObjectIDs?.length) {
+        indexedPreviousIDs.set(object.objectID, object.previousObjectIDs);
+      }
+      if (exportedIDs.has(object.objectID) || object.dateNumber < today) continue;
+      const replacement = findReplacement(object, exportIndex);
+      if (replacement) duplicates.push({ orphan: object, replacement });
     }
   },
 });
@@ -46,18 +45,26 @@ await index.browseObjects<Brevet>({
 // to restore with `saveObjects` if needed
 await Bun.write('deleted.json', JSON.stringify(duplicates.map((d) => d.orphan), null, 2));
 
+// Keep old objectIDs, so saved plans and shared links can be redirected.
+// Written in full rather than appended, so IDs that are exported again
+// (after a merge was undone) stop redirecting.
+const deletedIDs = Map.groupBy(duplicates, (d) => d.replacement.objectID);
+const records = data.map((b) => ({
+  ...b,
+  previousObjectIDs: [
+    ...new Set([
+      ...(indexedPreviousIDs.get(b.objectID) || []),
+      ...(b.previousObjectIDs || []),
+      ...(deletedIDs.get(b.objectID) || []).flatMap(({ orphan }) => [
+        orphan.objectID,
+        ...(indexedPreviousIDs.get(orphan.objectID) || []),
+      ]),
+    ]),
+  ].filter((id) => !exportedIDs.has(id)),
+}));
+
 if (!DRY_RUN) {
-  // keep old objectIDs, so saved plans and shared links can be redirected
-  await index
-    .partialUpdateObjects(
-      duplicates.flatMap(({ orphan, replacement }) =>
-        [orphan.objectID, ...(orphan.previousObjectIDs || [])].map((id) => ({
-          objectID: replacement.objectID,
-          previousObjectIDs: { _operation: 'AddUnique', value: id },
-        })),
-      ),
-    )
-    .wait();
+  await index.partialUpdateObjects(records, { createIfNotExists: true }).wait();
   await index.deleteObjects(duplicates.map((d) => d.orphan.objectID)).wait();
 }
 

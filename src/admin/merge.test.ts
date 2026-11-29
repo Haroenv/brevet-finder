@@ -24,6 +24,7 @@ describe('mergeRecords, records without a city', () => {
     const merged = records.find((r) => r.city === 'Finale Ligure (SV)')!;
     expect(merged.mail).toBe('a@example.com');
     expect(merged.name).toBe('Randonnée');
+    expect(merged.previousObjectIDs).toEqual(['acp']);
   });
 
   test('merges on a shared organiser site when there are no club names', () => {
@@ -78,5 +79,40 @@ describe('mergeRecords, records without a city', () => {
       brevet({ objectID: 'it', club: 'BLU DI MARE', city: 'Finale Ligure (SV)' }),
     ]);
     expect(records).toHaveLength(1);
+  });
+});
+
+describe('mergeRecords, records with the same city', () => {
+  test('merges copies of a ride', () => {
+    const { records } = mergeRecords([
+      brevet({ objectID: 'acp', city: 'Tewkesbury', distance: 200 }),
+      brevet({ objectID: 'auk', city: 'Tewkesbury', distance: 204, name: "Mr. Pickwick's January Sale" }),
+    ]);
+    expect(records).toHaveLength(1);
+    expect(records[0].previousObjectIDs).toEqual(['acp']);
+  });
+
+  test('keeps rides with unrelated names apart', () => {
+    const { records } = mergeRecords([
+      brevet({ objectID: 'a', city: 'Leuven', name: 'Surprise, Surprise', club: 'Randonneurs.be' }),
+      brevet({ objectID: 'b', city: 'Leuven', name: 'In Vinculo Pacis', club: 'Randonneurs.be' }),
+    ]);
+    expect(records).toHaveLength(2);
+  });
+
+  test('keeps rides with names sharing only some words apart', () => {
+    const { records } = mergeRecords([
+      brevet({ objectID: 'a', city: 'Sodegaura', name: 'Motegi 600 R-2' }),
+      brevet({ objectID: 'b', city: 'Sodegaura', name: 'Motegi 600 L-2' }),
+    ]);
+    expect(records).toHaveLength(2);
+  });
+
+  test('keeps rides with different distances in the same bucket apart', () => {
+    const { records } = mergeRecords([
+      brevet({ objectID: 'a', city: 'Nantwich', distance: 150 }),
+      brevet({ objectID: 'b', city: 'Nantwich', distance: 100 }),
+    ]);
+    expect(records).toHaveLength(2);
   });
 });

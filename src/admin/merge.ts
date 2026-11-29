@@ -27,6 +27,42 @@ export function relaxedEventKey(b: Brevet): string {
   ].join('|');
 }
 
+// Words that say nothing about which ride it is ("BRM 200", "Populaire 100km").
+const GENERIC_NAME_WORDS = new Set([
+  'brm', 'brevet', 'brevets', 'populaire', 'permanent', 'fleche', 'fleches',
+  'km', 'k', 'the', 'of', 'en', 'du', 'van', 'het', 'der', 'den',
+]);
+
+/** Words of the name that identify the ride, without the words of `noise`. */
+export function distinctiveName(b: Brevet, noise: Array<string | undefined>): Set<string> {
+  // some sources put the ride name in the club field too
+  const skip = new Set(
+    noise.filter((n) => normalize(n) !== normalize(b.name)).flatMap((n) => [...tokenize(n || '')]),
+  );
+  return new Set(
+    [...tokenize(b.name || '')].filter(
+      (t) => !GENERIC_NAME_WORDS.has(t) && !skip.has(t) && !/^\d+(k|km)?$/.test(t),
+    ),
+  );
+}
+
+/**
+ * Can two records be the same ride? Not when their distances differ by more
+ * than 10%, or both have a distinctive name and neither name contains the
+ * other ("Motegi R-2" and "Motegi L-2" are different rides).
+ */
+export function compatibleRides(a: Brevet, b: Brevet): boolean {
+  if (a.distance && b.distance) {
+    if (Math.abs(a.distance - b.distance) > 0.1 * Math.max(a.distance, b.distance)) return false;
+  }
+  const noise = [a.club, b.club, a.city, b.city];
+  const na = distinctiveName(a, noise);
+  const nb = distinctiveName(b, noise);
+  if (na.size === 0 || nb.size === 0) return true;
+  const [small, large] = na.size <= nb.size ? [na, nb] : [nb, na];
+  return [...small].every((t) => large.has(t));
+}
+
 /**
  * How "rich" is a record? Used to break ties when picking the merge winner.
  * Source-agnostic: it's about the data, not where it came from.
@@ -187,6 +223,12 @@ export function mergeCluster(cluster: Brevet[]): Brevet {
     }
   }
 
+  merged.previousObjectIDs = [
+    ...new Set(
+      cluster.flatMap((r) => [r.objectID, ...(r.previousObjectIDs || [])]),
+    ),
+  ].filter((id) => id !== winner.objectID);
+
   return merged;
 }
 
@@ -206,6 +248,10 @@ export function mergeCluster(cluster: Brevet[]): Brevet {
  */
 export function isSafeToMerge(cluster: Brevet[]): { safe: boolean; reason: string } {
   if (cluster.length <= 1) return { safe: true, reason: 'single' };
+
+  if (!cluster.every((a) => cluster.every((b) => compatibleRides(a, b)))) {
+    return { safe: false, reason: 'conflicting names or distances' };
+  }
 
   const cities = new Set(cluster.map((b) => normalize(b.city)).filter(Boolean));
   if (cities.size > 1) {
@@ -324,8 +370,8 @@ function attachCityless(report: MergeReport): MergeReport {
   const claims = new Map<Brevet, Brevet[]>();
   for (const record of report.records) {
     if (normalize(record.city)) continue;
-    const candidates = (withCity.get(relaxedEventKey(record)) || []).filter((c) =>
-      sameOrganiser(record, c),
+    const candidates = (withCity.get(relaxedEventKey(record)) || []).filter(
+      (c) => sameOrganiser(record, c) && compatibleRides(record, c),
     );
     if (candidates.length !== 1) continue;
     claims.set(candidates[0], [...(claims.get(candidates[0]) || []), record]);
@@ -336,7 +382,7 @@ function attachCityless(report: MergeReport): MergeReport {
   for (const [candidate, cityless] of claims) {
     // several claims are fine when they're copies of each other (a source
     // listing the same ride twice), not when they're different organisers
-    if (!cityless.every((r) => cityless.every((o) => sameOrganiser(r, o)))) continue;
+    if (!cityless.every((r) => cityless.every((o) => sameOrganiser(r, o) && compatibleRides(r, o)))) continue;
     const group = [candidate, ...cityless];
     const winner = pickWinner(group);
     const mergedRecord = mergeCluster(group);

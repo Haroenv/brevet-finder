@@ -17,7 +17,6 @@ export type Brevet = {
   ascent?: number;
   time?: number;
   status?: string;
-  /** objectIDs of deleted duplicates of this record */
   previousObjectIDs?: string[];
   meta: any;
 };
